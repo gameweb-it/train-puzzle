@@ -1,3 +1,10 @@
+/* Train Puzzle by PewPlay — swap track tiles with your spare piece
+   to build a route for a train that is already rolling; endless
+   levels, faster every time. Zero-bar HUD in the ticket colours
+   (cream, teal tiles, coral train): mode top-left, big LEVEL/BEST
+   board top-centre, red fullscreen + pause top-right (also in the
+   menu), spare-piece dock at the side or bottom. Panels barely
+   rounded, never pills or chips; tap a tile or drag the spare. */
 (function () {
   'use strict';
 
@@ -64,7 +71,7 @@
     road: '#01aead',
     blocker: '#f38073',
     locked: '#019897',
-    bg: '#252021',
+    bg: '#241d1a',
     yellow: '#fdb601'
   };
 
@@ -499,6 +506,25 @@
       ctx.lineTo(0, 72);
       ctx.closePath();
       ctx.fill();
+      if (type !== TileTypes.shadow) {
+        ctx.strokeStyle = 'rgba(36, 29, 26, .28)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      if (type === TileTypes.blocker && !isLocked) {
+        // coral block that cannot be moved: darker inset diamond
+        ctx.fillStyle = 'rgba(160, 60, 48, .45)';
+        ctx.beginPath();
+        ctx.moveTo(112, 34);
+        ctx.lineTo(168, 72);
+        ctx.lineTo(112, 110);
+        ctx.lineTo(56, 72);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(120, 40, 32, .55)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
 
       if (type === TileTypes.shadow) {
         // Thickness of the lifted preview tile
@@ -516,6 +542,8 @@
 
       const railMin = 0.37;
       const railMax = 0.63;
+
+      if (type >= 1 && type <= 6) this.drawSleepers(ctx, type);
 
       if (type === TileTypes.horizontal || type === TileTypes.vertical) {
         this.drawRail(ctx, railMin, type === TileTypes.horizontal ? 0 : 1);
@@ -669,6 +697,41 @@
 
       const sprite = state.graphics[key];
       if (sprite) ctx.drawImage(sprite, this.pixelPos.x, this.pixelPos.y - TUNNEL_PAD, 264, 184 + TUNNEL_PAD);
+    }
+
+    // Wooden sleepers under the rails, sampled along the track centre
+    drawSleepers(ctx, type) {
+      const T = TileTypes;
+      let pointAt;
+      if (type === T.horizontal || type === T.vertical) {
+        const c = this.getCorners(type === T.horizontal ? 0 : 1);
+        const p1 = this.getPosLine(c.c2, c.c1, 0.5);
+        const p2 = this.getPosLine(c.c3, c.c4, 0.5);
+        pointAt = t => this.getPosLine(p1, p2, t);
+      } else {
+        const rc = type === T.upright ? 0 : type === T.upleft ? 1 : type === T.downleft ? 2 : 3;
+        const c = this.getCorners(rc);
+        const p1 = this.getPosLine(c.c3, c.c4, 0.5);
+        const p2 = this.getPosLine(c.c3, c.c2, 0.5);
+        const p3 = this.getPosLine(c.c2, c.c1, 0.5);
+        const control = this.getPosLine(p1, p3, 0.5);
+        pointAt = t => this.getPosLineCorner(p1, p2, control, t);
+      }
+      ctx.strokeStyle = 'rgba(122, 79, 48, .85)';
+      ctx.lineWidth = 8;
+      ctx.lineCap = 'round';
+      for (const t of [0.14, 0.32, 0.5, 0.68, 0.86]) {
+        const p = pointAt(t);
+        const q = pointAt(Math.min(1, t + 0.03));
+        let dx = q.x - p.x, dy = q.y - p.y;
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len; dy /= len;
+        ctx.beginPath();
+        ctx.moveTo(p.x + dy * 27, p.y - dx * 27);
+        ctx.lineTo(p.x - dy * 27, p.y + dx * 27);
+        ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
     }
 
     drawRail(ctx, pos, rotateCount) {
@@ -948,6 +1011,8 @@
 
   const updateTexts = () => {
     ui.levelNum.textContent = state.level;
+    if (ui.bestNum) ui.bestNum.textContent = state.best;
+    if (ui.hudSub) ui.hudSub.textContent = 'Difficulty ' + state.difficulty + ' · swap tiles, build the route';
     ui.menuLevel.textContent = state.level;
     ui.menuBest.textContent = state.best;
     ui.menuBestWrap.hidden = state.best < 1;
@@ -1018,57 +1083,64 @@
     const b = state.map.bounds();
     const showPanel = document.body.classList.contains('game--hud');
     const portrait = W < H * 1.15;
-    const pad = Math.max(8, Math.min(W, H) * 0.02);
+    const pad = clamp(Math.min(W, H) * 0.03, 14, 22);
     document.body.classList.toggle('lay-bottom', portrait);
     document.body.classList.toggle('lay-side', !portrait);
 
     const fit = (aw, ah) => Math.min(aw / b.w, ah / b.h);
     let s, ox, oy;
     const panel = ui.panel.style;
+    /* room for the zero-bar HUD: mode + LEVEL/BEST board on top
+       (two rows on narrow screens), fullscreen/pause top-right */
+    const hudTop = W <= 640 ? 150 : H <= 520 ? 80 : 112;
 
     const modal = ui.modal;
     modal.style.top = '';
     if (!showPanel) {
       const mh = modal.offsetHeight;
-      const sFull = fit(W - 2 * pad, H - 2 * pad);
-      const sAbove = fit(W - 2 * pad, H - mh - 3 * pad);
+      const topPad = 76; // fullscreen button row
+      const sFull = fit(W - 2 * pad, H - topPad - pad);
+      const sAbove = fit(W - 2 * pad, H - topPad - mh - 3 * pad);
       if (portrait && mh > 0 && sAbove > sFull * 0.8) {
         // tall screens: board above the ticket instead of hidden behind it
         s = sAbove;
         const bh = b.h * s;
-        const top = Math.max(pad, (H - (bh + pad + mh)) / 2);
+        const top = Math.max(topPad, (H - (bh + pad + mh)) / 2);
         ox = (W - b.w * s) / 2 - b.x * s;
         oy = top - b.y * s;
         modal.style.top = top + bh + pad + mh / 2 + 'px';
       } else {
         s = sFull;
         ox = (W - b.w * s) / 2 - b.x * s;
-        oy = (H - b.h * s) / 2 - b.y * s;
+        oy = topPad + (H - topPad - b.h * s) / 2 - b.y * s;
       }
     } else if (portrait) {
-      const ph = clamp(H * 0.23, 130, 210);
+      const ph = clamp(H * 0.2, 124, 190);
       const gap = pad;
-      s = fit(W - 2 * pad, H - ph - gap - 2 * pad);
+      const availH = H - hudTop - ph - gap - 2 * pad;
+      s = fit(W - 2 * pad, availH);
       const bh = b.h * s;
-      const top = Math.max(pad, (H - (bh + gap + ph)) / 2);
+      const top = hudTop + pad + Math.max(0, (availH - bh) / 2);
       ox = (W - b.w * s) / 2 - b.x * s;
       oy = top - b.y * s;
-      const pw = Math.min(W - 2 * pad, 520);
+      const pw = Math.min(W - 2 * pad, 540);
       panel.left = (W - pw) / 2 + 'px';
-      panel.top = top + bh + gap + 'px';
+      panel.top = H - pad - ph + 'px';
       panel.width = pw + 'px';
       panel.height = ph + 'px';
     } else {
-      const pw = clamp(W * 0.2, 180, 240);
+      const pw = clamp(W * 0.19, 168, 232);
       const gap = pad;
-      s = fit(W - pw - gap - 2 * pad, H - 2 * pad);
+      const availW = W - pw - gap - 2 * pad;
+      const availH = H - hudTop - 2 * pad;
+      s = fit(availW, availH);
       const bw = b.w * s;
       const left = Math.max(pad, (W - (pw + gap + bw)) / 2);
-      ox = left + pw + gap - b.x * s;
-      oy = (H - b.h * s) / 2 - b.y * s;
-      const ph = Math.min(H - 2 * pad, 460);
+      ox = left + pw + gap + Math.max(0, (availW - bw) / 2) - b.x * s;
+      oy = hudTop + pad + Math.max(0, (availH - b.h * s) / 2) - b.y * s;
+      const ph = Math.min(availH, 460);
       panel.left = left + 'px';
-      panel.top = (H - ph) / 2 + 'px';
+      panel.top = hudTop + pad + Math.max(0, (availH - ph) / 2) + 'px';
       panel.width = pw + 'px';
       panel.height = ph + 'px';
     }
@@ -1188,6 +1260,53 @@
     void now;
   };
 
+  // Warm night backdrop: gradient sky, faint stars, dark hills
+  const drawBackdrop = (ctx, W, H) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#3a2e26');
+    grad.addColorStop(0.55, '#2c2420');
+    grad.addColorStop(1, '#1f1a17');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(244, 236, 223, .5)';
+    for (let i = 0; i < 90; i++) {
+      const x = ((i * 197.3) % 1) * W + ((i * 61) % 97);
+      const y = ((i * 89.7) % 1) * H * 0.5;
+      const r = 1 + (i % 3) * 0.7;
+      ctx.globalAlpha = 0.16 + (i % 5) * 0.07;
+      ctx.beginPath();
+      ctx.arc(x % W, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // faint dashed routes across the empty bands, station dots at the ends
+    ctx.strokeStyle = 'rgba(243, 128, 115, .20)';
+    ctx.lineWidth = Math.max(2, H * 0.004);
+    ctx.setLineDash([10, 12]);
+    ctx.beginPath();
+    ctx.moveTo(-20, H * 0.78);
+    ctx.bezierCurveTo(W * 0.3, H * 0.62, W * 0.62, H * 0.9, W + 20, H * 0.7);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-20, H * 0.16);
+    ctx.bezierCurveTo(W * 0.35, H * 0.3, W * 0.66, H * 0.05, W + 20, H * 0.2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(253, 182, 1, .5)';
+    for (const [fx, fy] of [[0.06, 0.76], [0.94, 0.71], [0.08, 0.17], [0.92, 0.19]]) {
+      ctx.beginPath();
+      ctx.arc(W * fx, H * fy, Math.max(3, H * 0.007), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(18, 42, 42, .55)';
+    ctx.beginPath();
+    ctx.ellipse(W * 0.08, H * 1.04, W * 0.42, H * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(W * 0.95, H * 1.06, W * 0.46, H * 0.22, 0, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
   const animateLoop = time => {
     requestAnimationFrame(animateLoop);
     if (!state.map) return;
@@ -1205,9 +1324,17 @@
     const ctx = state.ctx;
     const dpr = state.dpr;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = COLORS.bg;
-    ctx.fillRect(0, 0, state.canvas.width, state.canvas.height);
+    drawBackdrop(ctx, state.canvas.width, state.canvas.height);
     ctx.setTransform(dpr * v.s, 0, 0, dpr * v.s, dpr * v.ox, dpr * v.oy);
+    // soft shadow under the isometric board
+    ctx.fillStyle = 'rgba(0, 0, 0, .38)';
+    ctx.beginPath();
+    ctx.moveTo(690, 292);
+    ctx.lineTo(1386, 724);
+    ctx.lineTo(690, 1156);
+    ctx.lineTo(-6, 724);
+    ctx.closePath();
+    ctx.fill();
 
     const map = state.map;
     const train = state.train;
@@ -1285,6 +1412,15 @@
 
     map.startTile.drawTunnel(ctx, true);
     drawPreview(ctx, time);
+    // gentle vignette over the whole scene
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const vg = ctx.createRadialGradient(
+      state.canvas.width / 2, state.canvas.height / 2, Math.min(state.canvas.width, state.canvas.height) * 0.42,
+      state.canvas.width / 2, state.canvas.height / 2, Math.max(state.canvas.width, state.canvas.height) * 0.78);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(10,6,4,.34)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, state.canvas.width, state.canvas.height);
 
     if (moving) {
       train.tile.progress += (train.speed * delta) / 8 + 0.03 * delta;
@@ -1362,6 +1498,16 @@
     if (state.aim && state.aim.id === e.pointerId) state.aim = null;
   };
 
+  const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+  const fsSupported = () => {
+    const el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  };
+  const syncFs = () => {
+    if (ui.btnFullscreen) ui.btnFullscreen.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen');
+  };
+
   const bindInput = () => {
     const cv = state.canvas;
     cv.addEventListener('pointerdown', e => beginAim(e, false));
@@ -1381,12 +1527,32 @@
     document.addEventListener('contextmenu', e => e.preventDefault());
 
     document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && fsElement()) return; // Esc leaves fullscreen, no pause
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
         if (state.phase === 'playing') pause();
         else if (state.phase === 'paused') resume();
       } else if (e.key === 'f' || e.key === 'F') {
         finish();
       }
+    });
+
+    /* fullscreen: red button inside the game, also in the menu.
+       Safari on iPhone has no element fullscreen: button hidden.
+       If the request is refused (iframe without allowfullscreen) hide it. */
+    if (!fsSupported()) ui.btnFullscreen.style.display = 'none';
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    ui.btnFullscreen.addEventListener('click', e => {
+      e.currentTarget.blur();
+      try {
+        let pr;
+        if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+        else {
+          const el = document.documentElement;
+          pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+        }
+        if (pr && pr.catch) pr.catch(() => { ui.btnFullscreen.style.display = 'none'; });
+      } catch (err) { ui.btnFullscreen.style.display = 'none'; }
     });
 
     ui.btnPlay.addEventListener('click', playGame);
@@ -1466,6 +1632,9 @@
       spare: $('spare'),
       spareCanvas: $('spareCanvas'),
       levelNum: $('levelNum'),
+      bestNum: $('bestNum'),
+      hudSub: $('hudSub'),
+      btnFullscreen: $('btnFullscreen'),
       btnFinish: $('btnFinish'),
       btnPause: $('btnPause'),
       btnPlay: $('btnPlay'),
